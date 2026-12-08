@@ -1,0 +1,10 @@
+Plan       ■■■■■■■■■■■■■■■■■■■■ 2% used • resets in 23 days
+           38 / 1,500 AIC
+--- al empezar el dia (MP-2) ---
+@"
+Active account/provider usage
+Plan       ■■■■■■■■■■■■■■■■■■■■ 0% used • resets in 23 days
+           5 / 1,500 AIC
+"@ | Set-Content "$HOME\usage-dia2-inicio.txt"
+
+Select-String -Path "$HOME\usage-dia2-inicio.txt" -Pattern '\d+ / [\d,]+ AIC'
