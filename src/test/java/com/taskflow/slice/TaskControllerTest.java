@@ -21,6 +21,7 @@ import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 
@@ -108,6 +109,20 @@ class TaskControllerTest {
                 .andExpect(jsonPath("$.status").value(404));
     }
 
+    @Test
+    void getOverdueTasks_retorna200ConLasTareasEnOrden() throws Exception {
+        when(taskService.vencidas()).thenReturn(List.of(
+                tareaConFecha(7L, "Más vencida", TaskStatus.IN_PROGRESS, LocalDate.now().minusDays(3)),
+                tareaConFecha(8L, "Menos vencida", TaskStatus.TODO, LocalDate.now().minusDays(1))));
+
+        mockMvc.perform(get("/tasks/overdue"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[0].title").value("Más vencida"))
+                .andExpect(jsonPath("$[0].dueDate").value(LocalDate.now().minusDays(3).toString()))
+                .andExpect(jsonPath("$[1].title").value("Menos vencida"));
+    }
+
     // ==================== Escritura (la validación y el advice SÍ viven en el slice) ====================
 
     @Test
@@ -186,6 +201,14 @@ class TaskControllerTest {
     private Task tareaCon(Long id, String title, TaskStatus status, Long projectId) {
         try {
             return new Task(id, title, "desc", status, Priority.MED, projectId, 1L, null);
+        } catch (TaskValidationException e) {
+            throw new IllegalStateException("dato de prueba inválido", e);
+        }
+    }
+
+    private Task tareaConFecha(Long id, String title, TaskStatus status, LocalDate dueDate) {
+        try {
+            return new Task(id, title, "desc", status, Priority.MED, 1L, 1L, dueDate);
         } catch (TaskValidationException e) {
             throw new IllegalStateException("dato de prueba inválido", e);
         }
