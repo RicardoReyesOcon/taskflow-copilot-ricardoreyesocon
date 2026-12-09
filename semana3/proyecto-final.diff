@@ -1,0 +1,250 @@
+diff --git a/src/main/java/com/taskflow/controller/TaskController.java b/src/main/java/com/taskflow/controller/TaskController.java
+index 6ae72d7..63157d7 100644
+--- a/src/main/java/com/taskflow/controller/TaskController.java
++++ b/src/main/java/com/taskflow/controller/TaskController.java
+@@ -1,5 +1,6 @@
+ package com.taskflow.controller;
+ 
++import com.taskflow.dto.TaskAssigneeUpdateRequest;
+ import com.taskflow.dto.TaskRequest;
+ import com.taskflow.dto.TaskResponse;
+ import com.taskflow.dto.TaskStatusUpdateRequest;
+@@ -151,4 +152,16 @@ public class TaskController {
+         Task actualizada = taskService.cambiarStatus(id, request.status());
+         return TaskMapper.aResponse(actualizada);
+     }
++
++    /** PATCH /tasks/{id}/assignee — cambia solo el responsable; 404 si la tarea no existe. */
++    @Operation(summary = "Cambia el responsable de una tarea",
++            description = "Actualiza solo el responsable. Una tarea terminada no se puede reasignar.")
++    @PatchMapping("/tasks/{id}/assignee")
++    public TaskResponse patchAssignee(@PathVariable("id") Long id,
++                                      @Valid @RequestBody TaskAssigneeUpdateRequest request) {
++        Task tarea = taskService.buscarPorId(id)
++                .orElseThrow(() -> new TaskNotFoundException(id));
++        Task actualizada = taskService.reasignar(tarea, request.assigneeId());
++        return TaskMapper.aResponse(actualizada);
++    }
+ }
+diff --git a/src/main/java/com/taskflow/dto/TaskAssigneeUpdateRequest.java b/src/main/java/com/taskflow/dto/TaskAssigneeUpdateRequest.java
+new file mode 100644
+index 0000000..df35eae
+--- /dev/null
++++ b/src/main/java/com/taskflow/dto/TaskAssigneeUpdateRequest.java
+@@ -0,0 +1,16 @@
++package com.taskflow.dto;
++
++import jakarta.validation.constraints.NotNull;
++import jakarta.validation.constraints.Positive;
++
++/**
++ * TaskAssigneeUpdateRequest — el cuerpo del PATCH /tasks/{id}/assignee.
++ * El responsable es obligatorio y debe ser un identificador positivo.
++ */
++public record TaskAssigneeUpdateRequest(
++
++        @NotNull(message = "El responsable es obligatorio.")
++        @Positive(message = "El responsable debe ser mayor que cero.")
++        Long assigneeId
++) {
++}
+diff --git a/src/main/java/com/taskflow/service/TaskService.java b/src/main/java/com/taskflow/service/TaskService.java
+index 771d8ce..ae361c0 100644
+--- a/src/main/java/com/taskflow/service/TaskService.java
++++ b/src/main/java/com/taskflow/service/TaskService.java
+@@ -86,6 +86,18 @@ public class TaskService {
+         return repository.save(task);
+     }
+ 
++    /**
++     * Cambia el responsable (PATCH): las tareas terminadas conservan a quien las terminó.
++     * La tarea ya fue encontrada por el controller; si está DONE, la operación no se guarda.
++     */
++    public Task reasignar(Task tarea, Long assigneeId) {
++        if (tarea.getStatus() == TaskStatus.DONE) {
++            throw new TaskStateException("No se puede reasignar una tarea terminada.");
++        }
++        tarea.setAssigneeId(assigneeId);
++        return repository.save(tarea);
++    }
++
+     /**
+      * Completa una tarea (la pasa a DONE). DELEGA en cambiarStatus(id, DONE): un
+      * solo camino para "cambiar de estado", que además hereda la traducción a 422.
+diff --git a/src/test/java/com/taskflow/slice/ReasignarTareaControllerTest.java b/src/test/java/com/taskflow/slice/ReasignarTareaControllerTest.java
+new file mode 100644
+index 0000000..8bdef12
+--- /dev/null
++++ b/src/test/java/com/taskflow/slice/ReasignarTareaControllerTest.java
+@@ -0,0 +1,109 @@
++package com.taskflow.slice;
++
++import com.taskflow.controller.TaskController;
++import com.taskflow.exception.TaskStateException;
++import com.taskflow.exception.TaskValidationException;
++import com.taskflow.model.Priority;
++import com.taskflow.model.Task;
++import com.taskflow.model.TaskStatus;
++import com.taskflow.security.JwtAuthenticationFilter;
++import com.taskflow.service.ProjectService;
++import com.taskflow.service.TaskService;
++import org.junit.jupiter.api.Test;
++import org.springframework.beans.factory.annotation.Autowired;
++import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
++import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
++import org.springframework.http.MediaType;
++import org.springframework.test.context.bean.override.mockito.MockitoBean;
++import org.springframework.test.web.servlet.MockMvc;
++
++import java.util.Optional;
++
++import static org.mockito.ArgumentMatchers.any;
++import static org.mockito.ArgumentMatchers.eq;
++import static org.mockito.Mockito.never;
++import static org.mockito.Mockito.verify;
++import static org.mockito.Mockito.when;
++import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
++import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
++import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
++
++/** Slice web de PATCH /tasks/{id}/assignee: contrato HTTP de la reasignación. */
++@WebMvcTest(TaskController.class)
++@AutoConfigureMockMvc(addFilters = false)
++class ReasignarTareaControllerTest {
++
++    @Autowired
++    private MockMvc mockMvc;
++
++    @MockitoBean
++    private TaskService taskService;
++
++    @MockitoBean
++    private ProjectService projectService;
++
++    @MockitoBean
++    private JwtAuthenticationFilter jwtAuthenticationFilter;
++
++    @Test
++    void patchAssignee_valido_devuelve200ConResponsable() throws Exception {
++        when(taskService.buscarPorId(4L)).thenReturn(Optional.of(tarea(4L)));
++        when(taskService.reasignar(any(Task.class), eq(2L)))
++                .thenAnswer(invocation -> {
++                    Task tarea = invocation.getArgument(0);
++                    tarea.setAssigneeId(2L);
++                    return tarea;
++                });
++
++        mockMvc.perform(patch("/tasks/4/assignee")
++                        .contentType(MediaType.APPLICATION_JSON)
++                        .content("{\"assigneeId\":2}"))
++                .andExpect(status().isOk())
++                .andExpect(jsonPath("$.assigneeId").value(2));
++    }
++
++    @Test
++    void patchAssignee_tareaTerminada_devuelve422() throws Exception {
++        when(taskService.buscarPorId(4L)).thenReturn(Optional.of(tarea(4L)));
++        when(taskService.reasignar(any(Task.class), eq(2L)))
++                .thenThrow(new TaskStateException("No se puede reasignar una tarea terminada."));
++
++        mockMvc.perform(patch("/tasks/4/assignee")
++                        .contentType(MediaType.APPLICATION_JSON)
++                        .content("{\"assigneeId\":2}"))
++                .andExpect(status().isUnprocessableEntity())
++                .andExpect(jsonPath("$.status").value(422))
++                .andExpect(jsonPath("$.message").value("No se puede reasignar una tarea terminada."));
++    }
++
++    @Test
++    void patchAssignee_tareaInexistente_devuelve404() throws Exception {
++        when(taskService.buscarPorId(99L)).thenReturn(Optional.empty());
++
++        mockMvc.perform(patch("/tasks/99/assignee")
++                        .contentType(MediaType.APPLICATION_JSON)
++                        .content("{\"assigneeId\":2}"))
++                .andExpect(status().isNotFound())
++                .andExpect(jsonPath("$.status").value(404));
++    }
++
++    @Test
++    void patchAssignee_sinAssignee_devuelve400YNoReasigna() throws Exception {
++        mockMvc.perform(patch("/tasks/6/assignee")
++                        .contentType(MediaType.APPLICATION_JSON)
++                        .content("{}"))
++                .andExpect(status().isBadRequest())
++                .andExpect(jsonPath("$.errors[0]").value(org.hamcrest.Matchers.containsString("assigneeId")));
++
++        verify(taskService, never()).reasignar(any(Task.class), any());
++    }
++
++    private Task tarea(Long id) {
++        try {
++            return new Task(id, "Revisar el informe", "desc", TaskStatus.TODO,
++                    Priority.MED, 1L, null, null);
++        } catch (TaskValidationException e) {
++            throw new IllegalStateException("dato de prueba inválido", e);
++        }
++    }
++}
+diff --git a/src/test/java/com/taskflow/unit/ReasignarTareaServiceTest.java b/src/test/java/com/taskflow/unit/ReasignarTareaServiceTest.java
+new file mode 100644
+index 0000000..76305cd
+--- /dev/null
++++ b/src/test/java/com/taskflow/unit/ReasignarTareaServiceTest.java
+@@ -0,0 +1,56 @@
++package com.taskflow.unit;
++
++import com.taskflow.exception.TaskStateException;
++import com.taskflow.exception.TaskValidationException;
++import com.taskflow.model.Priority;
++import com.taskflow.model.Task;
++import com.taskflow.model.TaskStatus;
++import com.taskflow.repository.TaskRepository;
++import com.taskflow.service.TaskService;
++import org.junit.jupiter.api.Test;
++import org.junit.jupiter.api.extension.ExtendWith;
++import org.mockito.ArgumentCaptor;
++import org.mockito.InjectMocks;
++import org.mockito.Mock;
++import org.mockito.junit.jupiter.MockitoExtension;
++
++import static org.junit.jupiter.api.Assertions.assertEquals;
++import static org.junit.jupiter.api.Assertions.assertThrows;
++import static org.mockito.ArgumentMatchers.any;
++import static org.mockito.Mockito.never;
++import static org.mockito.Mockito.verify;
++
++/** Unit de TaskService.reasignar: comprueba la mutación persistida y el rechazo de tareas terminadas. */
++@ExtendWith(MockitoExtension.class)
++class ReasignarTareaServiceTest {
++
++    @Mock
++    private TaskRepository repository;
++
++    @InjectMocks
++    private TaskService service;
++
++    @Test
++    void reasignar_tareaTODO_guardaConElResponsablePedido() throws TaskValidationException {
++        Task tarea = new Task(1L, "Revisar el informe", "desc", TaskStatus.TODO,
++                Priority.MED, 1L, null, null);
++
++        service.reasignar(tarea, 2L);
++
++        ArgumentCaptor<Task> captor = ArgumentCaptor.forClass(Task.class);
++        verify(repository).save(captor.capture());
++        assertEquals(2L, captor.getValue().getAssigneeId());
++    }
++
++    @Test
++    void reasignar_tareaDONE_lanzaTaskStateExceptionYNoGuarda() throws TaskValidationException {
++        Task tarea = new Task(1L, "Revisar el informe", "desc", TaskStatus.DONE,
++                Priority.MED, 1L, 1L, null);
++
++        TaskStateException exception = assertThrows(TaskStateException.class,
++                () -> service.reasignar(tarea, 2L));
++
++        assertEquals("No se puede reasignar una tarea terminada.", exception.getMessage());
++        verify(repository, never()).save(any(Task.class));
++    }
++}
