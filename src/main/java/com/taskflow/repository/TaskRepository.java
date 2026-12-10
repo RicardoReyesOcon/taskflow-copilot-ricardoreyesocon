@@ -3,6 +3,9 @@ package com.taskflow.repository;
 import com.taskflow.model.Task;
 import com.taskflow.model.TaskStatus;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 import java.util.List;
 
@@ -39,4 +42,12 @@ public interface TaskRepository extends JpaRepository<Task, Long> {
 
     /** Cuenta en la BD (no trae filas para contarlas): conteo por estado. */
     long countByStatus(TaskStatus status);
+
+    /** Actualiza únicamente el responsable mientras la tarea no esté terminada. */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("update Task t set t.assigneeId = :assigneeId "
+            + "where t.id = :id and t.status <> :estadoExcluido")
+    int actualizarAssigneeSiNoTerminada(@Param("id") Long id,
+                                        @Param("assigneeId") Long assigneeId,
+                                        @Param("estadoExcluido") TaskStatus estadoExcluido);
 }

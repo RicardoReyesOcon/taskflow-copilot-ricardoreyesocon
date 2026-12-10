@@ -159,9 +159,7 @@ public class TaskController {
     @PatchMapping("/tasks/{id}/assignee")
     public TaskResponse patchAssignee(@PathVariable("id") Long id,
                                       @Valid @RequestBody TaskAssigneeUpdateRequest request) {
-        Task tarea = taskService.buscarPorId(id)
-                .orElseThrow(() -> new TaskNotFoundException(id));
-        Task actualizada = taskService.reasignar(tarea, request.assigneeId());
+        Task actualizada = taskService.reasignar(id, request.assigneeId());
         return TaskMapper.aResponse(actualizada);
     }
 }

@@ -10,6 +10,7 @@ import com.taskflow.model.Task;
 import com.taskflow.model.TaskStatus;
 import com.taskflow.repository.TaskRepository;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Optional;
@@ -86,16 +87,17 @@ public class TaskService {
         return repository.save(task);
     }
 
-    /**
-     * Cambia el responsable (PATCH): las tareas terminadas conservan a quien las terminó.
-     * La tarea ya fue encontrada por el controller; si está DONE, la operación no se guarda.
-     */
-    public Task reasignar(Task tarea, Long assigneeId) {
-        if (tarea.getStatus() == TaskStatus.DONE) {
+    /** Cambia el responsable sin sobrescribir otros campos ni reasignar tareas terminadas. */
+    @Transactional
+    public Task reasignar(Long id, Long assigneeId) {
+        int actualizadas = repository.actualizarAssigneeSiNoTerminada(id, assigneeId, TaskStatus.DONE);
+        if (actualizadas == 0) {
+            repository.findById(id)
+                    .orElseThrow(() -> new TaskNotFoundException(id));
             throw new TaskStateException("No se puede reasignar una tarea terminada.");
         }
-        tarea.setAssigneeId(assigneeId);
-        return repository.save(tarea);
+        return repository.findById(id)
+                .orElseThrow(() -> new TaskNotFoundException(id));
     }
 
     /**
